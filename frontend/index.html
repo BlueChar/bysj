@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Lawchat 行政处罚智能研判系统</title>
+    <link rel="stylesheet" href="style.css">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/styles/atom-one-light.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.7.0/highlight.min.js"></script>
+    <script src="https://unpkg.com/vue@3/dist/vue.global.js"></script>
+    <script src="https://unpkg.com/cytoscape/dist/cytoscape.min.js"></script>
+</head>
+<body>
+    <div id="app" class="app-wrapper">
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <div class="logo-icon"><i class="fas fa-scale-balanced"></i></div>
+                <div>
+                    <h1>Lawchat</h1>
+                    <p>行政处罚智能研判</p>
+                </div>
+            </div>
+
+            <nav class="sidebar-nav">
+                <button @click="handleNewChat" :class="['nav-btn', { active: activeNav === 'newChat' }]">
+                    <i class="fas fa-plus"></i>
+                    <span>新建对话</span>
+                </button>
+                <button @click="handleHistory" :class="['nav-btn', { active: activeNav === 'history' }]">
+                    <i class="fas fa-clock-rotate-left"></i>
+                    <span>历史会话</span>
+                </button>
+                <!-- 个人知识库已注释 -->
+                <!-- <button @click="handlePersonalKnowledge" :class="['nav-btn', { active: activeNav === 'personal' }]">
+                    <i class="fas fa-folder-open"></i>
+                    <span>个人知识库</span>
+                </button> -->
+                <button v-if="isAdmin" @click="handleSettings" :class="['nav-btn', { active: activeNav === 'settings' }]">
+                    <i class="fas fa-database"></i>
+                    <span>后台管理</span>
+                </button>
+                <button v-if="isAdmin" @click="handleUserManagement" :class="['nav-btn', { active: activeNav === 'users' }]">
+                    <i class="fas fa-users"></i>
+                    <span>用户管理</span>
+                </button>
+            </nav>
+
+            <div class="sidebar-footer">
+                <button @click="handleClearChat" class="danger-btn">
+                    <i class="fas fa-trash"></i>
+                    <span>清空当前对话</span>
+                </button>
+
+                <div v-if="isAuthenticated" class="user-badge">
+                    <strong>{{ currentUser.username }}</strong>
+                    <small>{{ isAdmin ? '管理员' : '执法人员' }}</small>
+                </div>
+
+                <button v-if="isAuthenticated" @click="handleLogout" class="danger-btn logout-btn">
+                    <i class="fas fa-right-from-bracket"></i>
+                    <span>退出登录</span>
+                </button>
+            </div>
+        </aside>
+
+        <main class="main-content">
+            <section v-if="!isAuthenticated" class="auth-panel">
+                <div class="auth-copy">
+                    <h2>{{ authMode === 'login' ? '登录系统' : '注册账号' }}</h2>
+                    <p>面向市场监管行政处罚场景，支持单智能体问答、多智能体研判与法规/案例知识图谱增强检索。</p>
+                </div>
+
+                <div class="auth-form">
+                    <input v-model="authForm.username" type="text" placeholder="用户名">
+                    <input v-model="authForm.password" type="password" placeholder="密码">
+                    <select v-if="authMode === 'register'" v-model="authForm.role">
+                        <option value="user">执法人员</option>
+                        <option value="admin">管理员</option>
+                    </select>
+                    <input
+                        v-if="authMode === 'register' && authForm.role === 'admin'"
+                        v-model="authForm.admin_code"
+                        type="password"
+                        placeholder="管理员邀请码"
+                    >
+                    <button class="send-btn auth-submit" :disabled="authLoading" @click="handleAuthSubmit">
+                        <span v-if="authLoading">提交中...</span>
+                        <span v-else>{{ authMode === 'login' ? '登录' : '注册' }}</span>
+                    </button>
+                    <button class="auth-switch" @click="authMode = authMode === 'login' ? 'register' : 'login'">
+                        {{ authMode === 'login' ? '没有账号？去注册' : '已有账号？去登录' }}
+                    </button>
+                </div>
+            </section>
+
+            <section v-else-if="activeNav === 'settings'" class="settings-panel">
+                <div class="settings-header">
+                    <div>
+                        <h2><i class="fas fa-sliders"></i> 管理后台</h2>
+                        <p>文档向量库与知识图谱在这里统一维护。法规图谱、案例图谱可手动构建并可视化查看。</p>
+                    </div>
+                    <div class="settings-tabs">
+                        <button
+                            @click="switchSettingsTab('documents')"
+                            :class="['settings-tab', { active: settingsTab === 'documents' }]"
+                        >
+                            文档管理
+                        </button>
+                        <button
+                            @click="switchSettingsTab('graph')"
+                            :class="['settings-tab', { active: settingsTab === 'graph' }]"
+                        >
+                            图谱管理
+                        </button>
+                        <button
+                            @click="switchSettingsTab('users')"
+                            :class="['settings-tab', { active: settingsTab === 'users' }]"
+                        >
+                            用户管理
+                        </button>
+                    </div>
+                </div>
+
+                <div v-show="settingsTab === 'documents'" class="settings-stack">
+                    <section class="settings-card">
+                        <div class="section-heading">
+                            <h3><i class="fas fa-upload"></i> 上传文档</h3>
+                            <p>上传的 PDF、Word、Excel、TXT 会进入现有 Milvus RAG，不会自动写入知识图谱。</p>
+                        </div>
+
+                        <div class="upload-area">
+                            <input
+                                ref="fileInput"
+                                type="file"
+                                accept=".pdf,.doc,.docx,.xls,.xlsx,.txt"
+                                style="display: none"
+                                @change="handleFileSelect"
+                            >
+                            <button class="upload-btn" @click="$refs.fileInput.click()">
+                                <i class="fas fa-cloud-arrow-up"></i>
+                                <span>选择文件</span>
+                            </button>
+
+                            <div v-if="selectedFile" class="selected-file">
+                                <div>
+                                    <strong>{{ selectedFile.name }}</strong>
+                                    <small>准备写入向量库</small>
+                                </div>
+                                <button class="btn-primary" :disabled="isUploading" @click="uploadDocument">
+                                    <i class="fas fa-upload"></i>
+                                    <span>{{ isUploading ? '上传中...' : '开始上传' }}</span>
+                                </button>
+                            </div>
+
+                            <div v-if="uploadProgress" class="callout">{{ uploadProgress }}</div>
+                        </div>
+                    </section>
+
+                    <section class="settings-card">
+                        <div class="section-heading section-heading-row">
+                            <div>
+                                <h3><i class="fas fa-folder-open"></i> 已上传文档</h3>
+                                <p>查看当前 Milvus 向量库中的文件与切片数量。</p>
+                            </div>
+                            <button class="btn-secondary" @click="loadDocuments">
+                                <i class="fas fa-rotate"></i>
+                                <span>刷新列表</span>
+                            </button>
+                        </div>
+
+                        <div v-if="documentsLoading" class="empty-state compact">正在加载文档列表...</div>
+                        <div v-else-if="documents.length === 0" class="empty-state">
+                            <i class="fas fa-inbox"></i>
+                            <p>当前还没有上传文档。</p>
+                        </div>
+                        <div v-else class="documents-list">
+                            <article v-for="doc in documents" :key="doc.filename" class="document-item">
+                                <div class="document-info">
+                                    <div class="document-icon">
+                                        <i :class="getFileIcon(doc.file_type)"></i>
+                                    </div>
+                                    <div class="document-details">
+                                        <div class="document-name">{{ doc.filename }}</div>
+                                        <div class="document-meta">
+                                            <span>{{ doc.file_type }}</span>
+                                            <span>{{ doc.chunk_count }} 个切片</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <button class="btn-danger" @click="deleteDocument(doc.filename)" title="删除文档">
+                                    <i class="fas fa-trash"></i>
+                                </button>
+                            </article>
+                        </div>
+                    </section>
+                </div>
+
+                <div v-show="settingsTab === 'graph'" class="settings-stack">
+                    <section class="settings-card">
+                        <div class="section-heading section-heading-row">
+                            <div>
+                                <h3><i class="fas fa-circle-nodes"></i> 图谱概览</h3>
+                                <p>Neo4j 可用时，会展示法规图谱、案例图谱以及最近构建任务。</p>
+                            </div>
+                            <button class="btn-secondary" @click="loadGraphOverview">
+                                <i class="fas fa-rotate"></i>
+                                <span>刷新概览</span>
+                            </button>
+                        </div>
+
+                        <div class="graph-status-banner" :class="{ offline: !graphOverview.available }">
+                            <strong>{{ graphOverview.available ? '图谱服务已连接' : '图谱服务未连接' }}</strong>
+                            <span>{{ graphOverview.message || (graphOverview.available ? 'Neo4j 已就绪，可开始构建或检索。' : '请检查 NEO4J_URI / NEO4J_USERNAME / NEO4J_PASSWORD 配置。') }}</span>
+                        </div>
+
+                        <div class="metric-grid">
+                            <div class="metric-card">
+                                <span>节点总数</span>
+                                <strong>{{ graphOverview.node_count || 0 }}</strong>
+                            </div>
+                            <div class="metric-card">
+                                <span>关系总数</span>
+                                <strong>{{ graphOverview.edge_count || 0 }}</strong>
+                            </div>
+                            <div class="metric-card">
+                                <span>法规数量</span>
+                                <strong>{{ graphOverview.law_count || 0 }}</strong>
+                            </div>
+                            <div class="metric-card">
+                                <span>法条数量</span>
+                                <strong>{{ graphOverview.article_count || 0 }}</strong>
+                            </div>
+                            <div class="metric-card">
+                                <span>案例数量</span>
+                                <strong>{{ graphOverview.case_count || 0 }}</strong>
+                            </div>
+                            <div class="metric-card">
+                                <span>语义概念</span>
+                                <strong>{{ graphOverview.concept_count || 0 }}</strong>
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="settings-card">
+                        <div class="section-heading">
+                            <h3><i class="fas fa-hammer"></i> 图谱构建</h3>
+                            <p>第一版只处理 `data/laws` 与 `data/cases`。构建任务在后台执行，可重复运行并支持重建。</p>
+                        </div>
+
+                        <div class="graph-build-toolbar">
+                            <label class="checkbox-row">
+                                <input type="checkbox" v-model="graphRebuild">
+                                <span>执行重建（会先清理对应图数据）</span>
+                            </label>
+                            <label class="checkbox-row">
+                                <input type="checkbox" v-model="graphSelectFiles">
+                                <span>选择特定文件构建</span>
+                            </label>
+                            <div v-if="graphSelectFiles && graphSources.length > 0" class="graph-file-selector">
+                                <div class="file-selector-header">
+                                    <span>可选文件 ({{ graphSelectedFiles.length }}/{{ graphSources.length }})</span>
+                                    <button class="btn-secondary btn-small" @click="toggleSelectAllFiles">
+                                        {{ graphSelectedFiles.length === graphSources.length ? '取消全选' : '全选' }}
+                                    </button>
+                                </div>
+                                <div class="file-list">
+                                    <div v-for="source in graphSources" :key="source.id" class="file-item">
+                                        <label class="checkbox-row">
+                                            <input type="checkbox" :value="source.filename" v-model="graphSelectedFiles">
+                                            <span :class="['file-type-badge', source.graph_type]">{{ source.graph_type === 'law' ? '法规' : '案例' }}</span>
+                                            <span class="file-name">{{ source.filename }}</span>
+                                        </label>
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="graph-build-actions">
+                                <button class="btn-primary" :disabled="graphBuildLoading === 'law'" @click="startGraphBuild('law')">
+                                    <i class="fas fa-book"></i>
+                                    <span>{{ graphBuildLoading === 'law' ? '构建中...' : '构建法规图谱' }}</span>
+                                </button>
+                                <button class="btn-primary" :disabled="graphBuildLoading === 'case'" @click="startGraphBuild('case')">
+                                    <i class="fas fa-scale-balanced"></i>
+                                    <span>{{ graphBuildLoading === 'case' ? '构建中...' : '构建案例图谱' }}</span>
+                                </button>
+                                <button class="btn-primary" :disabled="graphBuildLoading === 'all'" @click="startGraphBuild('all')">
+                                    <i class="fas fa-layer-group"></i>
+                                    <span>{{ graphBuildLoading === 'all' ? '构建中...' : '全部构建' }}</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <div v-if="graphActiveJob" class="job-highlight">
+                            <div class="job-status">
+                                <span :class="['status-pill', buildStatusClass(graphActiveJob.status)]">
+                                    {{ buildStatusLabel(graphActiveJob.status) }}
+                                </span>
+                                <strong>{{ graphTypeLabel(graphActiveJob.graph_type) }}</strong>
+                            </div>
+                            <div class="job-progress">
+                                已处理 {{ graphActiveJob.processed_count }}，成功 {{ graphActiveJob.success_count }}，失败 {{ graphActiveJob.error_count }}
+                            </div>
+                            <div class="job-message">{{ graphActiveJob.message || '任务进行中' }}</div>
+                        </div>
+
+                        <div class="jobs-list">
+                            <article v-for="job in visibleGraphJobs" :key="job.job_id" class="job-item">
+                                <div class="job-item-main">
+                                    <div class="job-item-title">
+                                        <strong>{{ graphTypeLabel(job.graph_type) }}</strong>
+                                        <span :class="['status-pill', buildStatusClass(job.status)]">
+                                            {{ buildStatusLabel(job.status) }}
+                                        </span>
+                                    </div>
+                                    <div class="job-item-meta">
+                                        <span>处理 {{ job.processed_count }}</span>
+                                        <span>成功 {{ job.success_count }}</span>
+                                        <span>失败 {{ job.error_count }}</span>
+                                    </div>
+                                    <p>{{ job.message || '暂无任务说明' }}</p>
+                                </div>
+                                <div class="job-item-actions">
+                                    <button class="btn-danger btn-sm" @click="deleteGraphJob(job.job_id)">
+                                        <i class="fas fa-trash"></i>
+                                        <span>删除</span>
+                                    </button>
+                                </div>
+                            </article>
+                            <div v-if="visibleGraphJobs.length === 0" class="empty-state compact">
+                                还没有图谱构建任务记录。
+                            </div>
+                        </div>
+                    </section>
+
+                    <section class="settings-card">
+                        <div class="section-heading">
+                            <h3><i class="fas fa-magnifying-glass"></i> 图谱检索与可视化</h3>
+                            <p>输入法规名、案号、违法行为、法条号等关键词，查看 1~2 跳关系子图。</p>
+                        </div>
+
+                        <div class="graph-query-bar">
+                            <input
+                                v-model="graphSearchQuery"
+                                type="text"
+                                placeholder="例如：反垄断法、第十七条、价格欺诈、沪市监竞执罚字〔2024〕8号"
+                                @keydown.enter.prevent="searchGraph"
+                            >
+                            <select v-model.number="graphHops">
+                                <option :value="1">1 跳关系</option>
+                                <option :value="2">2 跳关系</option>
+                            </select>
+                            <button class="btn-primary" :disabled="graphLoadingSearch" @click="searchGraph">
+                                <i class="fas fa-search"></i>
+                                <span>{{ graphLoadingSearch ? '检索中...' : '检索图谱' }}</span>
+                            </button>
+                        </div>
+
+                        <div class="graph-workspace">
+                            <div class="graph-results-panel">
+                                <div class="panel-title">搜索结果</div>
+                                <div v-if="graphSearchResults.length === 0" class="empty-state compact">
+                                    输入关键词后，这里会展示匹配到的法规、法条、案例或概念节点。
+                                </div>
+                                <button
+                                    v-for="item in graphSearchResults"
+                                    :key="item.id"
+                                    class="graph-result-item"
+                                    @click="focusGraphResult(item)"
+                                >
+                                    <div class="graph-result-head">
+                                        <strong>{{ item.label }}</strong>
+                                        <span class="type-pill">{{ graphNodeTypeLabel(item.type) }}</span>
+                                    </div>
+                                    <div class="graph-result-summary">{{ item.summary || '暂无摘要' }}</div>
+                                    <div class="graph-result-score">匹配分：{{ Number(item.score || 0).toFixed(3) }}</div>
+                                </button>
+                            </div>
+
+                            <div class="graph-canvas-panel">
+                                <div class="panel-title panel-title-row">
+                                    <span>图谱子图</span>
+                                    <button class="btn-secondary" :disabled="!graphSearchQuery.trim()" @click="loadGraphVisualization(graphSearchQuery, selectedGraphNode && selectedGraphNode.id)">
+                                        <i class="fas fa-arrows-rotate"></i>
+                                        <span>刷新视图</span>
+                                    </button>
+                                </div>
+                                <div v-if="!graphOverview.available" class="empty-state graph-placeholder">
+                                    <i class="fas fa-plug-circle-xmark"></i>
+                                    <p>Neo4j 未连接，暂时无法绘制知识图谱。</p>
+                                </div>
+                                <div v-else-if="graphVisualization.nodes.length === 0" class="empty-state graph-placeholder">
+                                    <i class="fas fa-project-diagram"></i>
+                                    <p>检索后将在这里展示法规、法条、案例与概念之间的关系。</p>
+                                </div>
+                                <div v-show="graphVisualization.nodes.length > 0" ref="graphCanvas" class="graph-canvas"></div>
+                            </div>
+
+                            <div class="graph-detail-panel">
+                                <div class="panel-title">节点详情</div>
+                                <div v-if="!selectedGraphNode" class="empty-state compact">
+                                    点击左侧结果或图谱节点后，这里会展示属性、摘要和关联数量。
+                                </div>
+                                <div v-else class="graph-node-detail">
+                                    <div class="graph-node-title">
+                                        <strong>{{ selectedGraphNode.label }}</strong>
+                                        <span class="type-pill">{{ graphNodeTypeLabel(selectedGraphNode.type) }}</span>
+                                    </div>
+                                    <div class="graph-node-summary">{{ selectedGraphNode.summary || '暂无摘要' }}</div>
+                                    <div class="graph-node-stats">
+                                        <span>关联关系 {{ selectedGraphNode.relationCount || 0 }}</span>
+                                        <span>节点 ID {{ selectedGraphNode.id }}</span>
+                                    </div>
+                                    <div class="graph-property-list">
+                                        <div v-for="(value, key) in selectedGraphNode.properties" :key="key" class="graph-property-item">
+                                            <span class="graph-property-key">{{ key }}</span>
+                                            <span class="graph-property-value">{{ formatGraphValue(value) }}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </section>
+                </div>
+            </section>
+
+            <!-- 个人知识库页面已注释 -->
+            <!-- <section v-else-if="activeNav === 'personal'" class="settings-panel">
+                <div class="settings-header">
+                    <div>
+                        <h2><i class="fas fa-folder-open"></i> 个人知识库</h2>
+                        <p>上传和管理您的个人文档，建立专属的向量库和知识图谱。</p>
+                    </div>
+                    <button class="btn-secondary" @click="loadPersonalDocuments">
+                        <i class="fas fa-rotate"></i>
+                        <span>刷新</span>
+                    </button>
+                </div>
+
+                <div v-show="activeNav === 'personal'" class="settings-stack">
+                    <section class="settings-card">
+                        <div class="section-heading section-heading-row">
+                            <div>
+                                <h3><i class="fas fa-file-upload"></i> 上传文档</h3>
+                            </div>
+                            <label class="upload-btn">
+                                <input type="file" accept=".txt,.pdf,.doc,.docx" @change="handlePersonalFileUpload" />
+                                <i class="fas fa-upload"></i>
+                                <span>选择文件</span>
+                            </label>
+                        </div>
+
+                        <div v-if="personalUploading" class="empty-state compact">
+                            <i class="fas fa-spinner fa-spin"></i>
+                            <p>上传中...</p>
+                        </div>
+                    </section>
+
+                    <section class="settings-card">
+                        <div class="section-heading">
+                            <h3><i class="fas fa-folder"></i> 我的文档</h3>
+                        </div>
+
+                        <div v-if="personalLoading" class="empty-state compact">加载中...</div>
+                        <div v-else-if="!personalDocuments || personalDocuments.length === 0" class="empty-state">
+                            <i class="fas fa-file"></i>
+                            <p>暂无文档</p>
+                            <p class="empty-hint">点击上方按钮上传文档</p>
+                        </div>
+                        <div v-else class="documents-list">
+                            <article v-for="doc in personalDocuments" :key="doc.filename" class="document-item">
+                                <div class="document-info">
+                                    <div class="document-icon">
+                                        <i class="fas fa-file-text"></i>
+                                    </div>
+                                    <div class="document-details">
+                                        <div class="document-name">{{ doc.filename }}</div>
+                                        <div class="document-meta">
+                                            <span>{{ doc.chunk_count }} chunks</span>
+                                            <span>{{ formatTime(doc.uploaded_at) }}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="document-actions">
+                                    <button class="btn-danger btn-sm" @click="deletePersonalDocument(doc.filename)" title="删除">
+                                        <i class="fas fa-trash"></i>
+                                    </button>
+                                </div>
+                            </article>
+                        </div>
+                    </section>
+
+                    <section class="settings-card">
+                        <div class="section-heading">
+                            <h3><i class="fas fa-network-wired"></i> 知识图谱</h3>
+                        </div>
+
+                        <div class="graph-preview">
+                            <div class="graph-stats">
+                                <div class="stat-item">
+                                    <span class="stat-value">{{ personalGraphStats.nodes || 0 }}</span>
+                                    <span class="stat-label">节点</span>
+                                </div>
+                                <div class="stat-item">
+                                    <span class="stat-value">{{ personalGraphStats.edges || 0 }}</span>
+                                    <span class="stat-label">关系</span>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div class="graph-search">
+                            <input
+                                type="text"
+                                v-model="personalGraphQuery"
+                                placeholder="搜索图谱..."
+                                @keyup.enter="searchPersonalGraph"
+                                class="search-input"
+                            />
+                            <button class="btn-secondary" @click="searchPersonalGraph">
+                                <i class="fas fa-search"></i>
+                            </button>
+                        </div>
+
+                        <div v-if="personalGraphResults && personalGraphResults.length > 0" class="graph-results">
+                            <article v-for="result in personalGraphResults" :key="result.id" class="graph-item">
+                                <div class="graph-item-header">
+                                    <span class="graph-item-label">{{ result.label }}</span>
+                                    <span class="graph-item-type">{{ result.type }}</span>
+                                </div>
+                                <p class="graph-item-summary">{{ result.summary }}</p>
+                            </article>
+                        </div>
+                    </section>
+                </div>
+            </section> -->
+
+            <section v-else-if="activeNav === 'users'" class="settings-panel">
+                <div class="settings-header">
+                    <div>
+                        <h2><i class="fas fa-users"></i> 用户管理</h2>
+                        <p>管理系统用户账号和会话。</p>
+                    </div>
+                    <button class="btn-secondary" @click="loadUsers">
+                        <i class="fas fa-rotate"></i>
+                        <span>刷新</span>
+                    </button>
+                </div>
+
+                <div v-show="activeNav === 'users'" class="settings-stack">
+                    <section class="settings-card">
+                        <div class="section-heading">
+                            <h3><i class="fas fa-list"></i> 用户列表</h3>
+                        </div>
+
+                        <div v-if="usersLoading" class="empty-state compact">加载中...</div>
+                        <div v-else-if="!adminUsers || adminUsers.length === 0" class="empty-state">
+                            <i class="fas fa-users"></i>
+                            <p>暂无用户</p>
+                        </div>
+                        <div v-else class="users-list">
+                            <article v-for="user in adminUsers" :key="user.username" class="user-item">
+                                <div class="user-info">
+                                    <div class="user-avatar">
+                                        <i :class="user.role === 'admin' ? 'fas fa-crown' : 'fas fa-user'"></i>
+                                    </div>
+                                    <div class="user-details">
+                                        <div class="user-name">{{ user.username }}</div>
+                                        <div class="user-meta">
+                                            <span :class="['role-badge', user.role]">{{ user.role === 'admin' ? '管理员' : '用户' }}</span>
+                                            <span>注册于 {{ user.created_at ? new Date(user.created_at).toLocaleDateString() : '未知' }}</span>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="user-actions">
+                                    <button class="btn-secondary btn-sm" @click="showUserSessions(user.username)" title="查看会话">
+                                        <i class="fas fa-comments"></i>
+                                    </button>
+                                    <button v-if="user.username !== currentUser.username" class="btn-danger btn-sm" @click="deleteUser(user.username)" title="删除用户">
+                                        <i class="fas fa-trash"></i>
+                                    </button>
+                                </div>
+                            </article>
+                        </div>
+                    </section>
+
+                    <section v-if="selectedUserSessions" class="settings-card">
+                        <div class="section-heading section-heading-row">
+                            <div>
+                                <h3><i class="fas fa-comment-dots"></i> {{ selectedUserUsername }} 的会话</h3>
+                            </div>
+                            <button class="btn-secondary btn-sm" @click="selectedUserSessions = null">
+                                <i class="fas fa-times"></i> 关闭
+                            </button>
+                        </div>
+
+                        <div v-if="selectedUserSessions.length === 0" class="empty-state compact">暂无会话</div>
+                        <div v-else class="sessions-admin-list">
+                            <article v-for="session in selectedUserSessions" :key="session.session_id" class="session-admin-item">
+                                <div class="session-info">
+                                    <div class="session-id">{{ session.session_id }}</div>
+                                    <div class="session-meta">
+                                        <span>{{ session.message_count }} 条消息</span>
+                                        <span v-if="session.agent_mode" :class="['mode-tag', session.agent_mode]">{{ session.agent_mode === 'single' ? '单智能体' : '多智能体' }}</span>
+                                    </div>
+                                </div>
+                                <div class="session-actions">
+                                    <button class="btn-danger btn-sm" @click="deleteSession(session.session_id, true)" title="删除会话">
+                                        <i class="fas fa-trash"></i>
+                                    </button>
+                                </div>
+                            </article>
+                        </div>
+                    </section>
+                </div>
+            </section>
+
+            <section v-else class="chat-area">
+                <header class="chat-header">
+                    <div class="header-info">
+                        <div class="status-dot"></div>
+                        <div>
+                            <strong>智能研判会话</strong>
+                            <small>当前会话：{{ sessionId }}</small>
+                        </div>
+                    </div>
+                    <!-- <div class="header-badges">
+                        <span class="mode-badge" :class="agentMode">{{ agentMode === 'single' ? '单智能体' : '多智能体' }}</span>
+                        <span class="mode-badge subtle">{{ agentMode === 'single' ? 'agent.py' : 'orchestrator' }}</span>
+                    </div> -->
+                </header>
+
+                <div class="chat-container" ref="chatContainer">
+                    <div v-if="messages.length === 0" class="welcome-screen">
+                        <div class="big-avatar"><i class="fas fa-gavel"></i></div>
+                        <h3>欢迎使用 Lawchat</h3>
+                        <p>输入案情描述、法规问题或处罚测算需求。</p>
+                    </div>
+
+                    <div v-for="(msg, index) in messages" :key="index" :class="['message', msg.isUser ? 'user-message' : 'bot-message']">
+                        <div v-if="shouldShowThinking(msg)" class="thinking-panel" :class="{ active: msg.isThinking }">
+                            <div class="thinking-panel-header" @click="msg.showThinking = !msg.showThinking">
+                                <div class="thinking-panel-icon"><i class="fas fa-brain"></i></div>
+                                <div class="thinking-panel-title">
+                                    {{ 'RAG 检索过程' }}
+                                </div>
+                                <span class="thinking-panel-count" v-if="msg.ragSteps && msg.ragSteps.length">
+                                    {{ msg.ragSteps.length }} 步
+                                </span>
+                                <i :class="['fas', msg.showThinking ? 'fa-chevron-up' : 'fa-chevron-down']"></i>
+                            </div>
+
+                            <div v-show="msg.showThinking || (msg.isThinking && !msg.text)" class="thinking-panel-body">
+                                <div v-if="msg.isThinking && (!msg.ragSteps || msg.ragSteps.length === 0)" class="thinking-loading">
+                                    <div class="thinking-dots">
+                                        <span class="tdot"></span>
+                                        <span class="tdot"></span>
+                                        <span class="tdot"></span>
+                                    </div>
+                                    <span>{{ '正在检索知识库...' }}</span>
+                                </div>
+
+                                <div v-else class="thinking-steps">
+                                    <div
+                                        v-for="(step, stepIndex) in msg.ragSteps"
+                                        :key="`${index}_${stepIndex}`"
+                                        class="thinking-step"
+                                        :class="{ current: msg.isThinking && stepIndex === msg.ragSteps.length - 1 }"
+                                    >
+                                        <div class="thinking-step-icon">{{ step.icon || '•' }}</div>
+                                        <div class="thinking-step-content">
+                                            <div class="thinking-step-label">{{ step.label || '处理中' }}</div>
+                                            <div v-if="step.detail" class="thinking-step-detail">{{ step.detail }}</div>
+                                        </div>
+                                        <button
+                                            v-if="canCorrectStep(step)"
+                                            class="btn-danger btn-ghost-danger"
+                                            title="修正该步骤结果"
+                                            @click="openCorrectModal(step, index)"
+                                        >
+                                            <i class="fas fa-pen"></i>
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div
+                            v-if="msg.isUser"
+                            class="message-content"
+                            v-html="escapeHtml(msg.text)"
+                        ></div>
+                        <div
+                            v-else-if="msg.text"
+                            class="message-content"
+                            v-html="parseMarkdown(msg.text)"
+                        ></div>
+
+                        <div v-if="!msg.isUser && msg.pendingInteraction" class="interaction-request-section">
+                            <div class="interaction-request-header">
+                                <i class="fas fa-circle-question"></i>
+                                <span>{{ msg.pendingInteraction.message || '需要补充信息' }}</span>
+                            </div>
+                            <div class="interaction-request-body">
+                                <div
+                                    v-for="field in msg.pendingInteraction.fields || []"
+                                    :key="field.field"
+                                    class="interaction-field"
+                                >
+                                    <strong>{{ field.label || field.field }}</strong>
+                                    <span>{{ field.question }}</span>
+                                </div>
+                                <p class="interaction-hint">可以直接在下一条消息里补充这些信息，系统会自动接着当前决策任务继续分析。</p>
+                            </div>
+                        </div>
+
+                        <div v-if="!msg.isUser && msg.documentDraft" class="document-draft-section">
+                            <div class="document-draft-header">
+                                <i class="fas fa-file-signature"></i>
+                                <span>处罚文书草案</span>
+                            </div>
+                            <div class="document-draft-body" v-html="parseMarkdown(msg.documentDraft)"></div>
+                        </div>
+
+                        <div v-if="!msg.isUser && msg.retrievedDocs && msg.retrievedDocs.length" class="retrieved-docs-section">
+                            <div class="retrieved-docs-header" @click="toggleRetrievedDocs(index)">
+                                <div>
+                                    <i class="fas fa-file-lines"></i>
+                                    <span>检索证据 {{ msg.retrievedDocs.length }} 条</span>
+                                </div>
+                                <i :class="['fas', msg.showRetrievedDocs ? 'fa-chevron-up' : 'fa-chevron-down']"></i>
+                            </div>
+
+                            <div v-show="msg.showRetrievedDocs" class="retrieved-docs-body">
+                                <article v-for="(doc, docIndex) in msg.retrievedDocs" :key="`${index}_${docIndex}`" class="retrieved-doc-item">
+                                    <div class="retrieved-doc-top">
+                                        <div>
+                                            <strong>{{ doc.filename || '未知来源' }}</strong>
+                                            <span class="type-pill source-pill">{{ sourceTypeLabel(doc) }}</span>
+                                        </div>
+                                        <small>
+                                            <span v-if="doc.page_number">定位：{{ doc.page_number }}</span>
+                                            <span v-else-if="doc.relation_path">路径：{{ doc.relation_path }}</span>
+                                        </small>
+                                    </div>
+                                    <div class="retrieved-doc-text">{{ doc.text || '暂无摘要' }}</div>
+                                </article>
+                            </div>
+                        </div>
+
+                        <div v-if="!msg.isUser && msg.ragTrace" class="message-meta">
+                            <details class="reasoning-details">
+                                <summary>检索明细</summary>
+                                <div class="reasoning-content">
+                                    <div class="trace-line"><strong>工具：</strong>{{ msg.ragTrace.tool_name }}</div>
+                                    <div v-if="msg.ragTrace.retrieval_mode" class="trace-line"><strong>检索模式：</strong>{{ msg.ragTrace.retrieval_mode }}</div>
+                                    <div v-if="msg.ragTrace.retrieval_stage" class="trace-line"><strong>检索阶段：</strong>{{ msg.ragTrace.retrieval_stage }}</div>
+                                    <div v-if="msg.ragTrace.rewrite_query" class="trace-line"><strong>改写查询：</strong>{{ msg.ragTrace.rewrite_query }}</div>
+                                    <div v-if="msg.ragTrace.expanded_query" class="trace-line"><strong>扩展查询：</strong>{{ msg.ragTrace.expanded_query }}</div>
+                                    <div v-if="msg.ragTrace.graph_enabled !== null && msg.ragTrace.graph_enabled !== undefined" class="trace-line">
+                                        <strong>图谱增强：</strong>
+                                        {{ msg.ragTrace.graph_applied ? `已命中 ${msg.ragTrace.graph_hits || 0} 条` : '未命中或未启用' }}
+                                    </div>
+                                    <div
+                                        v-if="msg.ragTrace.graph_relation_paths && msg.ragTrace.graph_relation_paths.length"
+                                        class="trace-line"
+                                    >
+                                        <strong>图谱路径：</strong>{{ msg.ragTrace.graph_relation_paths.join('；') }}
+                                    </div>
+
+                                    <div
+                                        v-if="traceSourceChunks(msg.ragTrace).length"
+                                        class="sources"
+                                    >
+                                        <div class="sources-title">召回片段</div>
+                                        <ul class="sources-list">
+                                            <li
+                                                v-for="(chunk, chunkIndex) in traceSourceChunks(msg.ragTrace)"
+                                                :key="`${index}_${chunkIndex}`"
+                                                class="source-item"
+                                            >
+                                                <div class="source-title-line">
+                                                    <span class="source-file">{{ chunk.filename }}</span>
+                                                    <span v-if="chunk.page_number" class="source-page">{{ chunk.page_number }}</span>
+                                                    <span v-if="chunk.source_type" class="type-pill source-pill">{{ sourceTypeLabel(chunk) }}</span>
+                                                </div>
+                                                <div v-if="chunk.text" class="source-excerpt">{{ chunk.text }}</div>
+                                            </li>
+                                        </ul>
+                                    </div>
+                                </div>
+                            </details>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="input-area-wrapper">
+                    <!-- <div class="agent-mode-segment">
+                        <button
+                            @click="setAgentMode('single')"
+                            :class="['agent-mode-btn', { active: agentMode === 'single' }]"
+                        >
+                            <span>单智能体</span>
+                            <small>agent.py</small>
+                        </button>
+                        <button
+                            @click="setAgentMode('multi')"
+                            :class="['agent-mode-btn', { active: agentMode === 'multi' }]"
+                        >
+                            <span>多智能体</span>
+                            <small>编排协作</small>
+                        </button>
+                    </div>
+
+                    <div class="mode-hint">
+                        {{ agentMode === 'single'
+                            ? '当前模式保留单智能体工具调用式 RAG。'
+                            : '当前模式启用路由、多智能体研判与结构化步骤展示。' }}
+                    </div> -->
+
+                    <div class="input-area">
+                        <button class="attach-btn" title="文档上传请前往后台管理">
+                            <i class="fas fa-paperclip"></i>
+                        </button>
+                        <textarea
+                            ref="textarea"
+                            v-model="userInput"
+                            rows="1"
+                            placeholder="请输入案情描述、法规问题或处罚测算需求...（Enter 发送，Shift+Enter 换行）"
+                            @keydown="handleKeyDown"
+                            @compositionstart="handleCompositionStart"
+                            @compositionend="handleCompositionEnd"
+                            @input="autoResize"
+                        ></textarea>
+                        <button v-if="isLoading" @click="handleStop" class="send-btn stop-btn" title="停止回答">
+                            <i class="fas fa-stop"></i>
+                        </button>
+                        <button v-else @click="handleSend" class="send-btn" title="发送">
+                            <i class="fas fa-paper-plane"></i>
+                        </button>
+                    </div>
+                    <div class="footer-text">AI 结果仅供辅助研判，请结合原始法规、证据材料和办案规则复核。</div>
+                </div>
+            </section>
+
+            <aside v-if="isAuthenticated && showHistorySidebar" class="history-sidebar">
+                <div class="history-header">
+                    <div>
+                        <h3>历史会话</h3>
+                        <p>点击可恢复对话与模式状态</p>
+                    </div>
+                    <button class="close-btn" @click="showHistorySidebar = false">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+
+                <div class="history-list">
+                    <div v-if="sessions.length === 0" class="empty-state compact">暂无历史会话。</div>
+
+                    <article
+                        v-for="session in sessions"
+                        :key="session.session_id"
+                        :class="['history-item', { active: session.session_id === sessionId }]"
+                    >
+                        <div class="session-body" @click="loadSession(session.session_id)">
+                            <div class="session-title">{{ session.session_id }}</div>
+                            <div class="session-meta">
+                                <span>{{ session.message_count }} 条消息</span>
+                                <span>{{ session.agent_mode === 'single' ? '单智能体' : '多智能体' }}</span>
+                            </div>
+                            <div class="session-updated">{{ new Date(session.updated_at).toLocaleString() }}</div>
+                        </div>
+                        <button class="history-delete-btn" @click.stop="deleteSession(session.session_id)" title="删除会话">
+                            <i class="fas fa-trash"></i>
+                        </button>
+                    </article>
+                </div>
+            </aside>
+        </main>
+
+        <div v-if="showCorrectModal" class="modal-overlay" @click="closeCorrectModal">
+            <div class="modal-content" @click.stop>
+                <div class="modal-header">
+                    <h3>修正中间步骤</h3>
+                    <button class="close-btn" @click="closeCorrectModal">
+                        <i class="fas fa-times"></i>
+                    </button>
+                </div>
+                <div class="modal-body">
+                    <div class="form-group">
+                        <label>步骤名称</label>
+                        <div class="modal-info">{{ currentCorrectStep && currentCorrectStep.label }}</div>
+                    </div>
+                    <div class="form-group">
+                        <label>当前结果</label>
+                        <pre>{{ JSON.stringify(currentCorrectStep && currentCorrectStep.result, null, 2) }}</pre>
+                    </div>
+                    <div class="form-group">
+                        <label>修正后的 JSON</label>
+                        <textarea v-model="correctedData" rows="12" placeholder="请输入合法 JSON"></textarea>
+                    </div>
+                </div>
+                <div class="modal-footer">
+                    <button class="btn-secondary" @click="closeCorrectModal">取消</button>
+                    <button class="btn-primary" :disabled="isCorrecting" @click="submitCorrection">
+                        {{ isCorrecting ? '提交中...' : '提交修正' }}
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <script src="script.js"></script>
+</body>
+</html>
